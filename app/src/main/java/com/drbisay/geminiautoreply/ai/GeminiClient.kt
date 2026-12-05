@@ -6,7 +6,8 @@ import com.drbisay.geminiautoreply.model.ChatMessage
 import com.drbisay.geminiautoreply.model.ContactCategory
 import com.drbisay.geminiautoreply.model.GeminiReplyAnalysis
 import com.drbisay.geminiautoreply.model.KnowledgeDoc
-import com.drbisay.geminiautoreply.model.styleProfileimport com.drbisay.geminiautoreply.model.StyleSample
+import com.drbisay.geminiautoreply.model.StyleProfile
+import com.drbisay.geminiautoreply.model.StyleSample
 import com.drbisay.geminiautoreply.model.UrgencyLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

@@ -6,8 +6,7 @@ import com.drbisay.geminiautoreply.model.ChatMessage
 import com.drbisay.geminiautoreply.model.ContactCategory
 import com.drbisay.geminiautoreply.model.GeminiReplyAnalysis
 import com.drbisay.geminiautoreply.model.KnowledgeDoc
-import com.drbisay.geminiautoreply.model.StyleProfile
-import com.drbisay.geminiautoreply.model.StyleSample
+import com.drbisay.geminiautoreply.model.styleProfileimport com.drbisay.geminiautoreply.model.StyleSample
 import com.drbisay.geminiautoreply.model.UrgencyLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,20 +53,17 @@ class GeminiClient {
                 appendLine("NOTE SPÉCIFIQUE SUR CE CONTACT ($contactName) : $contactNote")
             }
             if (styleProfile != null && styleProfile.dnaSummary.isNotBlank()) {
-                appendLine("
-ADN STYLISTIQUE DE ${settings.userDisplayName} POUR CETTE CATÉGORIE :")
+                appendLine("\nADN STYLISTIQUE DE ${settings.userDisplayName} POUR CETTE CATÉGORIE :")
                 appendLine(styleProfile.dnaSummary)
             }
             if (styleSamples.isNotEmpty()) {
-                appendLine("
-EXEMPLES RÉELS DE LA FAÇON DONT ${settings.userDisplayName} RÉPOND (IMITE CE STYLE, CETTE LONGUEUR ET CE VOCABULAIRE) :")
+                appendLine("\nEXEMPLES RÉELS DE LA FAÇON DONT ${settings.userDisplayName} RÉPOND (IMITE CE STYLE, CETTE LONGUEUR ET CE VOCABULAIRE) :")
                 styleSamples.take(10).forEach { s ->
-                    appendLine("- Contact: "${s.incomingContext.take(160)}" -> Moi: "${s.userReply.take(200)}"")
+                    appendLine("- Contact: \"${s.incomingContext.take(160)}\" -> Moi: \"${s.userReply.take(200)}\"")
                 }
             }
             if (knowledgeDocs.isNotEmpty()) {
-                appendLine("
-BASE DE CONNAISSANCES / INFORMATIONS PRATIQUES IMPORTÉES :")
+                appendLine("\nBASE DE CONNAISSANCES / INFORMATIONS PRATIQUES IMPORTÉES :")
                 knowledgeDocs.take(5).forEach { doc ->
                     appendLine("[${doc.title}] ${doc.content.take(1500)}")
                 }
@@ -135,11 +131,8 @@ BASE DE CONNAISSANCES / INFORMATIONS PRATIQUES IMPORTÉES :")
             return@withContext Result.failure(IllegalArgumentException("Aucun exemple de conversation à analyser."))
         }
 
-        val examplesText = samples.take(60).joinToString("
-") { s ->
-            "Message reçu: ${s.incomingContext.take(140)}
-Réponse de ${settings.userDisplayName}: ${s.userReply.take(220)}
----"
+        val examplesText = samples.take(60).joinToString("\n") { s ->
+            "Message reçu: ${s.incomingContext.take(140)}\nRéponse de ${settings.userDisplayName}: ${s.userReply.take(220)}\n---"
         }
 
         val systemPrompt = """
@@ -174,8 +167,7 @@ Réponse de ${settings.userDisplayName}: ${s.userReply.take(220)}
             return@withContext Result.success("Aucune conversation enregistrée pour cette période ($periodLabel).")
         }
 
-        val transcript = messages.takeLast(120).joinToString("
-") { m ->
+        val transcript = messages.takeLast(120).joinToString("\n") { m ->
             val status = if (m.wasAutoSent) "Répondu auto" else "Non répondu / Brouillon"
             "[${m.category.displayName} | ${m.urgency.label} | $status] ${m.contactName}: ${m.incomingText}" +
                 if (m.replyText.isNotBlank()) " => Ma réponse: ${m.replyText}" else ""

@@ -133,7 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.upsertContact(contact)
             refreshAll()
-            _uiState.update { it.copy(statusMessage = "Contact "${contact.name}" enregistré dans ${contact.category.displayName}.") }
+            _uiState.update { it.copy(statusMessage = "Contact \"${contact.name}\" enregistré dans ${contact.category.displayName}.") }
         }
     }
 
@@ -141,7 +141,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.deleteContact(contact.id)
             refreshAll()
-            _uiState.update { it.copy(statusMessage = "Contact "${contact.name}" supprimé.") }
+            _uiState.update { it.copy(statusMessage = "Contact \"${contact.name}\" supprimé.") }
         }
     }
 

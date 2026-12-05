@@ -114,8 +114,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         pendingJobs[senderKey] = scope.launch {
             delay(settings.debounceSeconds * 1000L)
             val combinedMessage = synchronized(buffer) {
-                val joined = buffer.joinToString("
-")
+                val joined = buffer.joinToString("\n")
                 buffer.clear()
                 joined
             }

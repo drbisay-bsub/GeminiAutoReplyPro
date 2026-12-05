@@ -116,9 +116,7 @@ object EmergencyNotifier {
             .setContentText(message.take(120))
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("Message : $message
-
-Motif : ${reason.ifBlank { "Détection d'urgence" }}")
+                    .bigText("Message : $message\n\nMotif : ${reason.ifBlank { "Détection d'urgence" }}")
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -169,10 +167,7 @@ Motif : ${reason.ifBlank { "Détection d'urgence" }}")
             .setContentText(suggestedReply.take(120))
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("Reçu : $incoming
-
-Réponse proposée :
-$suggestedReply")
+                    .bigText("Reçu : $incoming\n\nRéponse proposée :\n$suggestedReply")
             )
             .addAction(android.R.drawable.ic_menu_send, "Envoyer", sendPending)
             .setAutoCancel(true)

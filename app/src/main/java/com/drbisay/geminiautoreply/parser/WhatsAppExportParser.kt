@@ -156,8 +156,7 @@ object WhatsAppExportParser {
             } else if (systemLineRegex.matches(line)) {
                 flush()
             } else if (currentSender != null && line.isNotBlank()) {
-                currentMsg.append("
-").append(line)
+                currentMsg.append("\n").append(line)
             }
         }
         flush()

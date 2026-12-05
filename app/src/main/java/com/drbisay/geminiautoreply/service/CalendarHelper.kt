@@ -20,12 +20,10 @@ object CalendarHelper {
             val desc = buildString {
                 append("Contact WhatsApp : ${appointment.contactName}")
                 if (appointment.notes.isNotBlank()) {
-                    append("
-Notes : ${appointment.notes}")
+                    append("\nNotes : ${appointment.notes}")
                 }
                 if (appointment.dateIso.isNotBlank()) {
-                    append("
-Date détectée : ${appointment.dateIso}")
+                    append("\nDate détectée : ${appointment.dateIso}")
                 }
             }
             putExtra(CalendarContract.Events.DESCRIPTION, desc)

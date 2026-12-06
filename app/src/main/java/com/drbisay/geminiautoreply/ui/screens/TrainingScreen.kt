@@ -24,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.drbisay.geminiautoreply.model.ContactCategory
+import com.drbisay.geminiautoreply.model.StyleProfile
 import com.drbisay.geminiautoreply.ui.MainUiState
 import com.drbisay.geminiautoreply.ui.theme.EmeraldPrimary
 
@@ -45,10 +47,12 @@ fun TrainingScreen(
     onCommitWhatsAppTraining: (String, ContactCategory, Boolean) -> Unit,
     onCancelWhatsAppImport: () -> Unit,
     onRebuildStyleProfile: (ContactCategory) -> Unit,
+    onUpdateStyleProfile: (ContactCategory, String) -> Unit,
     onPickKnowledgeFile: (ContactCategory) -> Unit,
     onDeleteKnowledgeDoc: (Long) -> Unit
 ) {
     var knowledgeCategory by remember { mutableStateOf(ContactCategory.ALL) }
+    var editingProfile by remember { mutableStateOf<StyleProfile?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -131,8 +135,11 @@ fun TrainingScreen(
                                 text = "${profile.category.emoji} ${profile.category.displayName} (${profile.sampleCount} ex.)",
                                 fontWeight = FontWeight.Bold
                             )
+                            Row {
+                                TextButton(onClick = { editingProfile = profile }) { Text("Éditer") }
                             TextButton(onClick = { onRebuildStyleProfile(profile.category) }) {
                                 Text("Actualiser")
+                            }
                             }
                         }
                         Text(text = profile.dnaSummary, style = MaterialTheme.typography.bodySmall)
@@ -199,7 +206,10 @@ fun TrainingScreen(
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
-
+    editingProfile?.let { prof ->
+       var editedDna by remember(prof.category) { mutableStateOf(prof.dnaSummary) }
+       AlertDialog(onDismissRequest = { editingProfile = null }, title = { Text("Éditer l'ADN : ${prof.category.emoji} ${prof.category.displayName}") }, text = { OutlinedTextField(value = editedDna, onValueChange = { editedDna = it }, label = { Text("Profil stylistique (supprimez les mots parasites)") }, minLines = 6, modifier = Modifier.fillMaxWidth()) }, confirmButton = { Button(onClick = { onUpdateStyleProfile(prof.category, editedDna); editingProfile = null }) { Text("Enregistrer") } }, dismissButton = { TextButton(onClick = { editingProfile = null }) { Text("Annuler") } })
+    }
     // Dialog after picking a WhatsApp export: choose "Moi" sender & category
     state.pendingWhatsAppExport?.let { parsed ->
         var chosenSender by remember(parsed.fileName) {

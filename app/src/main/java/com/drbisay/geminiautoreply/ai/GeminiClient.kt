@@ -39,7 +39,8 @@ class GeminiClient {
         recentHistory: List<ChatMessage>,
         styleProfile: StyleProfile?,
         styleSamples: List<StyleSample>,
-        knowledgeDocs: List<KnowledgeDoc>
+        knowledgeDocs: List<KnowledgeDoc>,
+        liveThreadContext: String = ""
     ): Result<GeminiReplyAnalysis> = withContext(Dispatchers.IO) {
         if (settings.apiKey.isBlank()) {
             return@withContext Result.failure(IllegalStateException("Clé API Gemini manquante dans les Paramètres."))
@@ -47,7 +48,8 @@ class GeminiClient {
 
         val systemPrompt = buildString {
             appendLine("Tu es l'assistant personnel qui écrit EXACTEMENT à la place de ${settings.userDisplayName} sur WhatsApp.")
-            appendLine("RÈGLES GLOBALES : ${settings.globalPersona}")
+            appendLine("RÈGLES GLOBALES : ${settings.globalPersona}") 
+            appendLine("COHÉRENCE PRIORITAIRE : Comprends toujours le sens réel de la discussion avant de répondre. Ne copie JAMAIS de fautes de frappe, de points collés ou de mots isolés hors contexte de l'ADN stylistique. Si le message mentionne une photo, un vocal ou un élément absent du texte, ne devine jamais : réponds naturellement que tu regardes dès que tu te libères.")
             appendLine("CATÉGORIE DU CONTACT : ${category.displayName} (${category.emoji})")
             appendLine("CONSIGNE DE TON POUR CETTE CATÉGORIE : ${rule.customTonePrompt}")
             if (contactNote.isNotBlank()) {
@@ -91,6 +93,12 @@ class GeminiClient {
                         appendLine("- Moi: ${m.replyText}")
                     }
                 }
+                appendLine()
+           
+            } 
+            if (liveThreadContext.isNotBlank()) {
+                appendLine("FIL WHATSAPP EN DIRECT (DERNIERS MESSAGES VISIBLES) :")
+                appendLine(liveThreadContext)
                 appendLine()
             }
             appendLine("NOUVEAU MESSAGE REÇU DE $contactName :")
@@ -143,7 +151,7 @@ class GeminiClient {
             - Longueur moyenne et rythme des réponses
             - Salutations et formules de clôture habituelles
             - Expressions récurrentes, tics de langage, tutoiement/vouvoiement
-            - Usage des emojis et de la ponctuation
+            - Usage des emojis (STRICTEMENT INTERDIT de citer des fautes de frappe, coquilles, mots isolés bizarres ou objets du quotidien comme des surnoms)
             - Niveau de formalité et chaleur relationnelle
         """.trimIndent()
 

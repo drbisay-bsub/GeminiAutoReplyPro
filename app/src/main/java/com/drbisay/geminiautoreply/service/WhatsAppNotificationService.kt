@@ -102,7 +102,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
         // Cache reply handle for immediate or Copilot one-tap reply
         ReplyActionCache.put(rawTitle, replyHandle)
-
+        val liveThread = extractMessagingThreadContext(notification)
+        
         // Smart Debounce: merge rapid-fire consecutive messages from same contact
         val senderKey = rawTitle.lowercase()
         val buffer = pendingBuffers.getOrPut(senderKey) { mutableListOf() }
@@ -119,7 +120,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 joined
             }
             if (combinedMessage.isNotBlank()) {
-                processIncomingConversation(rawTitle, combinedMessage, pkg, settings)
+                processIncomingConversation(rawTitle, combinedMessage, pkg, settings, liveThread)
             }
         }
     }
@@ -128,7 +129,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         contactName: String,
         incomingMessage: String,
         packageName: String,
-        settings: AppSettings
+        settings: AppSettings,
+        liveThreadContext: String = ""
     ) {
         val db = AppDatabase.getInstance(this)
         val contact = db.findContactByNameOrPhone(contactName)
@@ -162,7 +164,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             recentHistory = recentHistory,
             styleProfile = styleProfile,
             styleSamples = styleSamples,
-            knowledgeDocs = knowledgeDocs
+            knowledgeDocs = knowledgeDocs,
+            liveThreadContext = liveThreadContext
         )
 
         val analysis = aiResult.getOrNull()
@@ -292,7 +295,18 @@ class WhatsAppNotificationService : NotificationListenerService() {
             )
         )
     }
-
+    private fun extractMessagingThreadContext(notification: Notification): String {
+                val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                    ?: return ""
+        val msgs = style.messages ?: return ""
+        if (msgs.isEmpty()) return ""
+        return msgs.takeLast(6).joinToString("\n") { m ->
+            val who = m.person?.name?.toString()?.takeIf { it.isNotBlank() } ?: "Moi"
+            val txt = m.text?.toString().orEmpty().trim()
+            "- $who: $txt"
+        }
+    }
+    
     private fun isGroupConversation(notification: Notification, title: String): Boolean {
         val extras = notification.extras ?: return true
 

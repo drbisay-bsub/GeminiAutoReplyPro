@@ -224,6 +224,7 @@ fun GeminiAutoReplyApp(vm: MainViewModel = viewModel()) {
                     },
                     onCancelWhatsAppImport = { vm.clearPendingWhatsAppExport() },
                     onRebuildStyleProfile = { vm.rebuildStyleProfile(it) },
+                    onUpdateStyleProfile = { cat, dna -> vm.updateStyleProfileText(cat, dna) },
                     onPickKnowledgeFile = { cat ->
                         pendingKnowledgeCategory = cat
                         knowledgeFilePicker.launch(arrayOf("text/*", "application/json", "*/*"))

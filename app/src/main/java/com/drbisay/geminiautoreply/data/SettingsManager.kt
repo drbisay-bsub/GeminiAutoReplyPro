@@ -6,11 +6,11 @@ import android.content.SharedPreferences
 data class AppSettings(
     val masterEnabled: Boolean = false,
     val apiKey: String = "",
-    val replyModel: String = "gemini-3.5-flash-lite",
+    val replyModel: String = "gemini-3.8-flash",
     val summaryModel: String = "gemini-3.8-flash",
     val userDisplayName: String = "Dr Bisay",
     val globalPersona: String = "Réponds exactement comme moi en français naturel, concis et humain. Ne mentionne jamais que tu es une IA ou un répondeur automatique, sauf si l'utilisateur demande explicitement.",
-    val debounceSeconds: Int = 5,
+    val debounceSeconds: Int = 10,
     val naturalDelaySeconds: Int = 3,
     val cooldownSeconds: Int = 20,
     val quietHoursEnabled: Boolean = false,
@@ -56,7 +56,7 @@ class SettingsManager(context: Context) {
         prefs.edit()
             .putBoolean("master_enabled", settings.masterEnabled)
             .putString("api_key", settings.apiKey.trim())
-            .putString("reply_model", settings.replyModel.trim().ifBlank { "gemini-3.5-flash-lite" })
+            .putString("reply_model", settings.replyModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("summary_model", settings.summaryModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("user_display_name", settings.userDisplayName.trim())
             .putString("global_persona", settings.globalPersona.trim())

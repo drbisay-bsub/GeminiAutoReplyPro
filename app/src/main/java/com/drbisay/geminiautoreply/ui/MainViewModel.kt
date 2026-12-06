@@ -278,7 +278,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
+    fun updateStyleProfileText(category: ContactCategory, newDnaSummary: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = db.getStyleProfile(category)
+            db.saveStyleProfile(
+                StyleProfile(
+                    category = category,
+                    dnaSummary = newDnaSummary.trim(),
+                    sampleCount = existing?.sampleCount ?: db.getStyleSamples(category, 60).size
+                )
+            )
+            refreshAll()
+            _uiState.update { it.copy(statusMessage = "ADN stylistique ${category.displayName} mis à jour.") }
+        }
+    }
+    
     fun rebuildStyleProfile(category: ContactCategory) {
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusy = true) }

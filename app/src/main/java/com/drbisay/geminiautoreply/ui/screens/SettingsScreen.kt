@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -25,6 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -36,8 +41,13 @@ fun SettingsScreen(
     settings: AppSettings,
     onSaveSettings: (AppSettings) -> Unit,
     onExportBackup: () -> Unit,
-    onRestoreBackup: () -> Unit
+    onRestoreBackup: () -> Unit,
+    diagnosticLogs: List<String>,
+    onRefreshLogs: () -> Unit,
+    onClearLogs: () -> Unit,
+    onGetLogsExportText: () -> String
 ) {
+    val clipboardManager = LocalClipboardManager.current
     var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var replyModel by remember(settings.replyModel) { mutableStateOf(settings.replyModel) }
     var summaryModel by remember(settings.summaryModel) { mutableStateOf(settings.summaryModel) }
@@ -80,6 +90,17 @@ fun SettingsScreen(
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = if (settings.apiKeyEncrypted) {
+                    "🔒 Clé API chiffrée via Android Keystore (AES-256-GCM)"
+                } else if (settings.apiKey.isNotBlank()) {
+                    "ℹ️ Enregistrez pour chiffrer la clé via Android Keystore"
+                } else {
+                    "🔒 La clé saisie sera chiffrée automatiquement via Android Keystore"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = EmeraldPrimary
             )
         }
 
@@ -281,6 +302,48 @@ fun SettingsScreen(
                 }
                 OutlinedButton(onClick = onRestoreBackup, modifier = Modifier.weight(1f)) {
                     Text("Restaurer (.json)")
+                }
+            }
+        }
+
+        item {
+            Text("Journal de diagnostic (clés API masquées) :", fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onRefreshLogs, modifier = Modifier.weight(1f)) {
+                    Text("Actualiser")
+                }
+                OutlinedButton(
+                    onClick = { clipboardManager.setText(AnnotatedString(onGetLogsExportText())) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Copier")
+                }
+                OutlinedButton(onClick = onClearLogs, modifier = Modifier.weight(1f)) {
+                    Text("Vider")
+                }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (diagnosticLogs.isEmpty()) {
+                        Text(
+                            text = "Aucun événement enregistré pour le moment.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        diagnosticLogs.take(25).forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
                 }
             }
         }

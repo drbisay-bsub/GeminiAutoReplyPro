@@ -10,6 +10,7 @@ import com.drbisay.geminiautoreply.model.StyleProfile
 import com.drbisay.geminiautoreply.model.StyleSample
 import com.drbisay.geminiautoreply.model.UrgencyLevel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -17,6 +18,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class GeminiClient {
@@ -28,6 +30,11 @@ class GeminiClient {
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+private val defaultFallbackModels = listOf(
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite"
+)
 
     suspend fun analyzeAndReply(
         settings: AppSettings,
@@ -105,9 +112,9 @@ class GeminiClient {
             appendLine(incomingMessage)
         }
 
-        callGemini(
+        callGeminiWithRetryAndFallback(
             apiKey = settings.apiKey,
-            model = settings.replyModel,
+            primaryModel = settings.replyModel, fallbackModels = defaultFallbackModels,
             systemInstruction = systemPrompt,
             userPrompt = userPrompt,
             expectJson = true
@@ -155,9 +162,9 @@ class GeminiClient {
             - Niveau de formalité et chaleur relationnelle
         """.trimIndent()
 
-        callGemini(
+        callGeminiWithRetryAndFallback(
             apiKey = settings.apiKey,
-            model = settings.summaryModel.ifBlank { settings.replyModel },
+            primaryModel = settings.summaryModel.ifBlank { settings.replyModel }, fallbackModels = listOf(settings.replyModel) + defaultFallbackModels,
             systemInstruction = systemPrompt,
             userPrompt = examplesText,
             expectJson = false
@@ -193,25 +200,74 @@ class GeminiClient {
             Sois factuel, concis et ne rajoute aucune information inventée.
         """.trimIndent()
 
-        callGemini(
+        callGeminiWithRetryAndFallback(
             apiKey = settings.apiKey,
-            model = settings.summaryModel.ifBlank { settings.replyModel },
+            primaryModel = settings.summaryModel.ifBlank { settings.replyModel }, fallbackModels = listOf(settings.replyModel) + defaultFallbackModels,
             systemInstruction = systemPrompt,
             userPrompt = transcript,
             expectJson = false
         )
     }
 
-    private fun callGemini(
+    private suspend fun callGeminiWithRetryAndFallback(
+        apiKey: String,
+        primaryModel: String,
+        fallbackModels: List<String>,
+        systemInstruction: String,
+        userPrompt: String,
+        expectJson: Boolean
+    ): Result<String> {
+        val modelChain = (listOf(primaryModel) + fallbackModels)
+            .map { it.trim().removePrefix("models/") }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        var lastError: Throwable = RuntimeException("Aucun modèle Gemini disponible.")
+
+        for (model in modelChain) {
+            val maxAttempts = 2
+            for (attempt in 1..maxAttempts) {
+                val (result, statusCode) = executeGeminiRequest(
+                    apiKey = apiKey,
+                    model = model,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    expectJson = expectJson
+                )
+                if (result.isSuccess) return result
+
+                lastError = result.exceptionOrNull() ?: lastError
+                val retryableHttp = statusCode == 429 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504
+                val transientIo = statusCode == -1 && lastError is IOException
+
+                if (statusCode == 404) {
+                    // Modèle inexistant ou déprécié : passer directement au modèle de secours.
+                    break
+                }
+                if ((retryableHttp || transientIo) && attempt < maxAttempts) {
+                    delay(1500L * attempt)
+                    continue
+                }
+                if (!retryableHttp && !transientIo) {
+                    // Erreur non transitoire (ex. 400 / 401 / 403) : inutile de réessayer.
+                    return Result.failure(lastError)
+                }
+                break
+            }
+        }
+        return Result.failure(lastError)
+    }
+
+    private fun executeGeminiRequest(
         apiKey: String,
         model: String,
         systemInstruction: String,
         userPrompt: String,
         expectJson: Boolean
-    ): Result<String> {
+    ): Pair<Result<String>, Int> {
         return try {
             val safeModel = model.trim().removePrefix("models/")
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent?key=${apiKey.trim()}"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent"
 
             val payload = JSONObject().apply {
                 put("system_instruction", JSONObject().apply {
@@ -233,10 +289,12 @@ class GeminiClient {
 
             val request = Request.Builder()
                 .url(url)
+                    .addHeader("x-goog-api-key", apiKey.trim())
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
+                    val code = response.code
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val errMsg = try {
@@ -244,13 +302,13 @@ class GeminiClient {
                     } catch (_: Exception) {
                         bodyStr
                     }
-                    return Result.failure(RuntimeException("Erreur Gemini (${response.code}): ${errMsg.take(240)}"))
+                    return Result.failure<String>(RuntimeException("Erreur Gemini [$safeModel] ($code): ${errMsg.take(220)}")) to code
                 }
 
                 val root = JSONObject(bodyStr)
                 val candidates = root.optJSONArray("candidates")
                 if (candidates == null || candidates.length() == 0) {
-                    return Result.failure(RuntimeException("Réponse vide de Gemini."))
+                    return Result.failure<String>(RuntimeException("Réponse vide de Gemini [$safeModel].")) to code
                 }
                 val parts = candidates.getJSONObject(0)
                     .optJSONObject("content")
@@ -264,13 +322,13 @@ class GeminiClient {
                 }.trim()
 
                 if (text.isBlank()) {
-                    Result.failure(RuntimeException("Texte de réponse vide."))
+                    Result.failure<String>(RuntimeException("Texte de réponse vide [$safeModel].")) to code
                 } else {
-                    Result.success(text)
+                    Result.success(text) to code
                 }
             }
         } catch (e: Exception) {
-            Result.failure(e)
+          Result.failure<String>(e) to -1
         }
     }
 

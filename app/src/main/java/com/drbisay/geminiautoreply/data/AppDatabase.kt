@@ -619,9 +619,9 @@ class AppDatabase private constructor(context: Context) :
                         id = c.getLong(0),
                         title = c.getString(1),
                         content = c.getString(2),
-                        message_count = c.getInt(3),
-                        urgency_count = c.getInt(4),
-                        created_at = c.getLong(5)
+                        messageCount = c.getInt(3),
+                        urgencyCount = c.getInt(4),
+                        createdAt = c.getLong(5)
                     )
                 )
             }
@@ -653,12 +653,12 @@ class AppDatabase private constructor(context: Context) :
                 list.add(
                     DetectedAppointment(
                         id = c.getLong(0),
-                        contact_name = c.getString(1),
+                        contactName = c.getString(1),
                         title = c.getString(2),
-                        date_iso = c.getString(3),
+                        dateIso = c.getString(3),
                         location = c.getString(4),
                         notes = c.getString(5),
-                        created_at = c.getLong(6)
+                        createdAt = c.getLong(6)
                     )
                 )
             }

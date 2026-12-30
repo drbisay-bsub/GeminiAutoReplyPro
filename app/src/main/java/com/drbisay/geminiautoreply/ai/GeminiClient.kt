@@ -1,6 +1,7 @@
 package com.drbisay.geminiautoreply.ai
 
 import com.drbisay.geminiautoreply.data.AppSettings
+import com.drbisay.geminiautoreply.data.DiagnosticLogger
 import com.drbisay.geminiautoreply.model.CategoryRule
 import com.drbisay.geminiautoreply.model.ChatMessage
 import com.drbisay.geminiautoreply.model.ContactCategory
@@ -234,12 +235,15 @@ private val defaultFallbackModels = listOf(
                     userPrompt = userPrompt,
                     expectJson = expectJson
                 )
-                if (result.isSuccess) return result
+                if (result.isSuccess) {
+                        DiagnosticLogger.info("GEMINI", "Succès [$model] (tentative $attempt).")
+                    return result
+                }
 
                 lastError = result.exceptionOrNull() ?: lastError
                 val retryableHttp = statusCode == 429 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504
                 val transientIo = statusCode == -1 && lastError is IOException
-
+            DiagnosticLogger.warn("GEMINI", "Échec [$model] code=$statusCode tentative=$attempt : ${lastError.message?.take(120)}")
                 if (statusCode == 404) {
                     // Modèle inexistant ou déprécié : passer directement au modèle de secours.
                     break

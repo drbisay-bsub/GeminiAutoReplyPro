@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import com.drbisay.geminiautoreply.ai.GeminiClient
 import com.drbisay.geminiautoreply.data.AppDatabase
 import com.drbisay.geminiautoreply.data.AppSettings
+import com.drbisay.geminiautoreply.data.DiagnosticLogger
 import com.drbisay.geminiautoreply.data.SettingsManager
 import com.drbisay.geminiautoreply.model.ChatMessage
 import com.drbisay.geminiautoreply.model.ContactCategory
@@ -209,6 +210,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 sentHolding = ReplyActionCache.sendViaHandle(this, contactName, holdingReply)
                 if (sentHolding) {
                     lastReplyTimestamps[contactName.lowercase()] = System.currentTimeMillis()
+                    DiagnosticLogger.info("WA", "Réponse envoyée à $contactName (${category.displayName}).", this)
                 }
             }
 
@@ -271,6 +273,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
         if (aiResult.isFailure) {
             val errDetail = aiResult.exceptionOrNull()?.message.orEmpty().ifBlank { "Erreur inconnue" }
+            DiagnosticLogger.error("WA", "Échec Gemini pour $contactName : ${errDetail.take(140)}", this)
             db.insertMessage(
                 ChatMessage(
                     contactName = contactName,

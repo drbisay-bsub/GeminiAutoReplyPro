@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.drbisay.geminiautoreply.ai.GeminiClient
 import com.drbisay.geminiautoreply.data.AppDatabase
+import com.drbisay.geminiautoreply.data.DiagnosticLogger
 import com.drbisay.geminiautoreply.data.SettingsManager
 import com.drbisay.geminiautoreply.model.DailySummary
 import com.drbisay.geminiautoreply.model.UrgencyLevel
@@ -41,7 +42,10 @@ class DailySummaryWorker(
             messages = messages
         )
 
-        val content = summaryResult.getOrNull() ?: return Result.retry()
+        val content = summaryResult.getOrNull() ?: run {
+            DiagnosticLogger.warn("SUMMARY", "Échec génération synthèse auto — nouvelle tentative planifiée.", applicationContext)
+            return Result.retry()
+        }
         db.insertSummary(
             DailySummary(
                 title = title,
@@ -50,6 +54,7 @@ class DailySummaryWorker(
                 urgencyCount = urgencyCount
             )
         )
+        DiagnosticLogger.info("SUMMARY", "Synthèse quotidienne générée (${messages.size} messages).", applicationContext)
         EmergencyNotifier.showSummaryReadyNotification(applicationContext, title, content)
         return Result.success()
     }

@@ -13,6 +13,7 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import com.drbisay.geminiautoreply.MainActivity
 import com.drbisay.geminiautoreply.data.AppDatabase
+import com.drbisay.geminiautoreply.data.DiagnosticLogger
 import com.drbisay.geminiautoreply.model.ChatMessage
 import com.drbisay.geminiautoreply.model.ContactCategory
 import com.drbisay.geminiautoreply.model.UrgencyLevel
@@ -272,6 +273,7 @@ class DraftActionReceiver : BroadcastReceiver() {
             manager.cancel(20000 + draftId.toInt())
         } else {
             // Conserver le brouillon en base et prévenir clairement l'utilisateur.
+            DiagnosticLogger.warn("COPILOT", "Échec envoi brouillon #$draftId pour $contactName (notification expirée).", context)
             EmergencyNotifier.showCopilotSendFailedNotification(
                 context = context,
                 draftId = draftId,

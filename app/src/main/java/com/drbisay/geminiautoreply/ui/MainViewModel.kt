@@ -10,6 +10,7 @@ import com.drbisay.geminiautoreply.ai.GeminiClient
 import com.drbisay.geminiautoreply.data.AppDatabase
 import com.drbisay.geminiautoreply.data.AppSettings
 import com.drbisay.geminiautoreply.data.BackupManager
+import com.drbisay.geminiautoreply.data.DiagnosticLogger
 import com.drbisay.geminiautoreply.data.SettingsManager
 import com.drbisay.geminiautoreply.model.CategoryRule
 import com.drbisay.geminiautoreply.model.ChatMessage
@@ -57,6 +58,7 @@ data class MainUiState(
     val pendingWhatsAppExport: WhatsAppParseResult? = null,
     val simulationResult: GeminiReplyAnalysis? = null,
     val isBusy: Boolean = false,
+    val diagnosticLogs: List<String> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -90,7 +92,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalStyleSamples = db.getStyleSampleCount(),
                     knowledgeDocs = db.getKnowledgeDocs(ContactCategory.ALL),
                     summaries = db.getSummaries(30),
-                    appointments = db.getAppointments(20)
+                    appointments = db.getAppointments(20),
+                    diagnosticLogs = DiagnosticLogger.readLines(getApplication(), 100)
                 )
             }
         }
@@ -100,6 +103,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun refreshDiagnosticLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(diagnosticLogs = DiagnosticLogger.readLines(getApplication(), 100)) }
+        }
+    }
+
+    fun clearDiagnosticLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            DiagnosticLogger.clear(getApplication())
+            _uiState.update { it.copy(diagnosticLogs = emptyList(), statusMessage = "Journal de diagnostic vidé.") }
+        }
+    }
+
+    fun getDiagnosticExportText(): String {
+        return DiagnosticLogger.exportText(getApplication())
+    }
+    
     fun isNotificationListenerEnabled(): Boolean {
         val ctx = getApplication<Application>()
         val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false

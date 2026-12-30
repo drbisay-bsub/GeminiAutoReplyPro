@@ -32,8 +32,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     private val recentFingerprints = ConcurrentHashMap<String, Long>()
     private val lastReplyTimestamps = ConcurrentHashMap<String, Long>()
+    private val lastEmergencyAlertTimestamps = ConcurrentHashMap<String, Long>()
     private val pendingBuffers = ConcurrentHashMap<String, MutableList<String>>()
     private val pendingJobs = ConcurrentHashMap<String, Job>()
+
+    private val groupTitleCountPattern = Regex("""^.+\(\d+\s+(?:messages?|msgs?)\):\s+.+$""", RegexOption.IGNORE_CASE)
 
     private val ignoredSystemTitles = listOf(
         "whatsapp",
@@ -86,7 +89,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (ignoredSystemTitles.any { rawTitle.equals(it, ignoreCase = true) }) return
         if (ignoredMessagePatterns.any { rawText.lowercase().contains(it) }) return
 
-        // Strict 5-layer group exclusion ("pas de groupe")
+        // Strict multi-layer group exclusion ("pas de groupe")
         if (isGroupConversation(notification, rawTitle)) return
 
         // Extract RemoteInput reply action (required to reply natively)
@@ -103,9 +106,32 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // Cache reply handle for immediate or Copilot one-tap reply
         ReplyActionCache.put(rawTitle, replyHandle)
         val liveThread = extractMessagingThreadContext(notification)
-        
-        // Smart Debounce: merge rapid-fire consecutive messages from same contact
         val senderKey = rawTitle.lowercase()
+
+        // INSTANT offline emergency alert at t = 0 (BEFORE debounce delay!)
+        val immediateEmergencyKeyword = detectOfflineEmergencyKeyword(rawText, settings.emergencyKeywords)
+        var alertedImmediately = false
+        if (immediateEmergencyKeyword != null) {
+            val lastAlert = lastEmergencyAlertTimestamps[senderKey] ?: 0L
+            if ((now - lastAlert) >= 60_000L) {
+                lastEmergencyAlertTimestamps[senderKey] = now
+                alertedImmediately = true
+                scope.launch {
+                    val contact = AppDatabase.getInstance(this@WhatsAppNotificationService)
+                        .findContactByNameOrPhone(rawTitle)
+                    val cat = contact?.category ?: ContactCategory.INCONNUS
+                    EmergencyNotifier.showEmergencyAlert(
+                        context = this@WhatsAppNotificationService,
+                        contactName = rawTitle,
+                        category = cat,
+                        message = rawText,
+                        reason = "Mot-clé critique détecté instantanément : $immediateEmergencyKeyword"
+                    )
+                }
+            }
+        }
+
+        // Smart Debounce: merge rapid-fire consecutive messages from same contact
         val buffer = pendingBuffers.getOrPut(senderKey) { mutableListOf() }
         synchronized(buffer) {
             buffer.add(rawText)
@@ -120,7 +146,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 joined
             }
             if (combinedMessage.isNotBlank()) {
-                processIncomingConversation(rawTitle, combinedMessage, pkg, settings, liveThread)
+                processIncomingConversation(
+                    contactName = rawTitle,
+                    incomingMessage = combinedMessage,
+                    packageName = pkg,
+                    settings = settings,
+                    liveThreadContext = liveThread,
+                    alreadyAlertedEmergency = alertedImmediately
+                )
             }
         }
     }
@@ -130,24 +163,92 @@ class WhatsAppNotificationService : NotificationListenerService() {
         incomingMessage: String,
         packageName: String,
         settings: AppSettings,
-        liveThreadContext: String = ""
+        liveThreadContext: String = "",
+        alreadyAlertedEmergency: Boolean = false
     ) {
         val db = AppDatabase.getInstance(this)
         val contact = db.findContactByNameOrPhone(contactName)
         val category = contact?.category ?: ContactCategory.INCONNUS
         val rule = db.getRuleForCategory(category)
 
-        // Check offline instant emergency keywords first (0 ms, works even if Gemini fails)
+        // Check offline emergency keywords on the combined message as well
         val offlineKeywordHit = detectOfflineEmergencyKeyword(incomingMessage, settings.emergencyKeywords)
 
-        // If contact or category explicitly disabled, still check emergency alert & log for summary!
         val autoReplyAllowedForContact = (contact?.autoReplyEnabled ?: true) && rule.enabled
-
-        // Cooldown check per contact (bypassed if emergency)
         val now = System.currentTimeMillis()
         val lastReplied = lastReplyTimestamps[contactName.lowercase()] ?: 0L
         val inCooldown = (now - lastReplied) < (settings.cooldownSeconds * 1000L)
         val inQuietHours = isInQuietHours(settings)
+
+        // 1. Offline CRITICAL urgency: handle immediately without wasting Gemini quota
+        if (offlineKeywordHit != null) {
+            val reason = "Mot-clé critique détecté : $offlineKeywordHit"
+            if (!alreadyAlertedEmergency) {
+                val senderKey = contactName.lowercase()
+                val lastAlert = lastEmergencyAlertTimestamps[senderKey] ?: 0L
+                if ((now - lastAlert) >= 60_000L) {
+                    lastEmergencyAlertTimestamps[senderKey] = now
+                    EmergencyNotifier.showEmergencyAlert(
+                        context = this,
+                        contactName = contactName,
+                        category = category,
+                        message = incomingMessage,
+                        reason = reason
+                    )
+                }
+            }
+
+            val holdingReply = if (settings.sendHoldingReplyOnCritical && rule.allowUrgencyHoldingReply) {
+                settings.emergencyHoldingReply
+            } else {
+                ""
+            }
+
+            var sentHolding = false
+            if (holdingReply.isNotBlank() && autoReplyAllowedForContact) {
+                sentHolding = ReplyActionCache.sendViaHandle(this, contactName, holdingReply)
+                if (sentHolding) {
+                    lastReplyTimestamps[contactName.lowercase()] = System.currentTimeMillis()
+                }
+            }
+
+            db.insertMessage(
+                ChatMessage(
+                    contactName = contactName,
+                    category = category,
+                    incomingText = incomingMessage,
+                    replyText = if (sentHolding) holdingReply else "",
+                    urgency = UrgencyLevel.CRITICAL,
+                    urgencyReason = reason,
+                    wasAutoSent = sentHolding,
+                    sourcePackage = packageName
+                )
+            )
+            return
+        }
+
+        // 2. Quota protection: DO NOT call Gemini API when auto/copilot reply is blocked
+        if (!autoReplyAllowedForContact || rule.mode == ReplyMode.SILENT_SUMMARY || inQuietHours || inCooldown) {
+            val skipReason = when {
+                !autoReplyAllowedForContact -> "Ignoré (liste ou contact désactivé)"
+                rule.mode == ReplyMode.SILENT_SUMMARY -> "Mode Silence + synthèse (quota IA économisé)"
+                inQuietHours -> "Heures calmes actives (quota IA économisé)"
+                else -> "Cooldown actif (quota IA économisé)"
+            }
+            db.insertMessage(
+                ChatMessage(
+                    contactName = contactName,
+                    category = category,
+                    incomingText = incomingMessage,
+                    replyText = "",
+                    urgency = UrgencyLevel.LOW,
+                    urgencyReason = skipReason,
+                    wasAutoSent = false,
+                    sourcePackage = packageName
+                )
+            )
+            return
+        }
 
         val recentHistory = db.getRecentMessagesForContact(contactName, limit = 6)
         val styleProfile = db.getStyleProfile(category) ?: db.getStyleProfile(ContactCategory.ALL)
@@ -168,8 +269,25 @@ class WhatsAppNotificationService : NotificationListenerService() {
             liveThreadContext = liveThreadContext
         )
 
-        val analysis = aiResult.getOrNull()
-        if (analysis != null && analysis.appointmentTitle.isNotBlank()) {
+        if (aiResult.isFailure) {
+            val errDetail = aiResult.exceptionOrNull()?.message.orEmpty().ifBlank { "Erreur inconnue" }
+            db.insertMessage(
+                ChatMessage(
+                    contactName = contactName,
+                    category = category,
+                    incomingText = incomingMessage,
+                    replyText = "",
+                    urgency = UrgencyLevel.LOW,
+                    urgencyReason = "Échec API Gemini : ${errDetail.take(180)}",
+                    wasAutoSent = false,
+                    sourcePackage = packageName
+                )
+            )
+            return
+        }
+
+        val analysis = aiResult.getOrThrow()
+        if (analysis.appointmentTitle.isNotBlank()) {
             db.insertAppointment(
                 DetectedAppointment(
                     contactName = contactName,
@@ -180,19 +298,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 )
             )
         }
-        val finalUrgency = when {
-            offlineKeywordHit != null -> UrgencyLevel.CRITICAL
-            analysis != null -> analysis.urgency
-            else -> UrgencyLevel.LOW
-        }
-        val finalReason = when {
-            offlineKeywordHit != null && analysis?.urgencyReason?.isNotBlank() == true ->
-                "Mot-clé ($offlineKeywordHit) + IA : ${analysis.urgencyReason}"
-            offlineKeywordHit != null -> "Mot-clé critique détecté : $offlineKeywordHit"
-            else -> analysis?.urgencyReason.orEmpty()
-        }
 
-        // 1. Always fire high-priority alert on CRITICAL urgency
+        val finalUrgency = analysis.urgency
+        val finalReason = analysis.urgencyReason
+
+        // 3. AI-detected CRITICAL urgency
         if (finalUrgency == UrgencyLevel.CRITICAL) {
             EmergencyNotifier.showEmergencyAlert(
                 context = this,
@@ -221,7 +331,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     contactName = contactName,
                     category = category,
                     incomingText = incomingMessage,
-                    replyText = if (sentHolding) holdingReply else analysis?.reply.orEmpty(),
+                    replyText = if (sentHolding) holdingReply else analysis.reply,
                     urgency = UrgencyLevel.CRITICAL,
                     urgencyReason = finalReason,
                     wasAutoSent = sentHolding,
@@ -231,11 +341,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return
         }
 
-        val suggestedReply = analysis?.reply.orEmpty()
-        val shouldReply = (analysis?.shouldReply ?: false) && suggestedReply.isNotBlank()
+        val suggestedReply = analysis.reply
+        val shouldReply = analysis.shouldReply && suggestedReply.isNotBlank()
 
-        // 2. Non-critical routing: SILENT_SUMMARY / Quiet Hours / Disabled / Cooldown
-        if (!autoReplyAllowedForContact || rule.mode == ReplyMode.SILENT_SUMMARY || inQuietHours || inCooldown || !shouldReply) {
+        if (!shouldReply) {
             db.insertMessage(
                 ChatMessage(
                     contactName = contactName,
@@ -243,7 +352,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     incomingText = incomingMessage,
                     replyText = "",
                     urgency = finalUrgency,
-                    urgencyReason = finalReason,
+                    urgencyReason = finalReason.ifBlank { "IA a choisi de ne pas répondre (should_reply=false)" },
                     wasAutoSent = false,
                     sourcePackage = packageName
                 )
@@ -251,7 +360,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return
         }
 
-        // 3. COPILOT mode -> Save draft + notification with 1-tap Send
+        // 4. COPILOT mode -> Save draft + notification with 1-tap Send
         if (rule.mode == ReplyMode.COPILOT) {
             val draftId = db.insertPendingDraft(
                 PendingDraft(
@@ -274,7 +383,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return
         }
 
-        // 4. AUTO mode -> Natural human delay then send via RemoteInput
+        // 5. AUTO mode -> Natural human delay then send via RemoteInput
         if (settings.naturalDelaySeconds > 0) {
             delay(settings.naturalDelaySeconds * 1000L)
         }
@@ -289,15 +398,16 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 incomingText = incomingMessage,
                 replyText = if (sent) suggestedReply else "",
                 urgency = finalUrgency,
-                urgencyReason = finalReason,
+                urgencyReason = if (sent) finalReason else "Échec envoi RemoteInput (notification expirée)",
                 wasAutoSent = sent,
                 sourcePackage = packageName
             )
         )
     }
+
     private fun extractMessagingThreadContext(notification: Notification): String {
-                val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
-                    ?: return ""
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+            ?: return ""
         val msgs = style.messages ?: return ""
         if (msgs.isEmpty()) return ""
         return msgs.takeLast(6).joinToString("\n") { m ->
@@ -306,7 +416,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             "- $who: $txt"
         }
     }
-    
+
     private fun isGroupConversation(notification: Notification, title: String): Boolean {
         val extras = notification.extras ?: return true
 
@@ -321,8 +431,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
         if (!convTitle.isNullOrBlank()) return true
 
-        // Layer 5: Heuristic for WhatsApp group title format "Group Name: Sender" or "Group Name (2 messages): Sender"
-        if (title.contains(": ") || title.contains(" @ ")) return true
+        // Layer 5: Strict regex heuristic for WhatsApp group header "Group (3 messages): Sender"
+        if (groupTitleCountPattern.matches(title)) return true
 
         return false
     }
@@ -360,6 +470,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private fun pruneOldFingerprints(now: Long) {
         if (recentFingerprints.size > 150) {
             recentFingerprints.entries.removeIf { (now - it.value) > 120_000L }
+        }
+        if (lastEmergencyAlertTimestamps.size > 100) {
+            lastEmergencyAlertTimestamps.entries.removeIf { (now - it.value) > 300_000L }
         }
     }
 }

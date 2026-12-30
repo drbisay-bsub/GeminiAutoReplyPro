@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 data class AppSettings(
     val masterEnabled: Boolean = false,
     val apiKey: String = "",
+    val apiKeyEncrypted: Boolean = false,
     val replyModel: String = "gemini-3.8-flash",
     val summaryModel: String = "gemini-3.8-flash",
     val userDisplayName: String = "Dr Bisay",
@@ -25,14 +26,22 @@ data class AppSettings(
 )
 
 class SettingsManager(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("gemini_autoreply_prefs", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("gemini_autoreply_prefs", Context.MODE_PRIVATE)
+
+    init {
+        DiagnosticLogger.init(appContext)
+    }
 
     fun load(): AppSettings {
         val defaults = AppSettings()
+        val (resolvedKey, isEncrypted) = loadAndMigrateApiKey()
+
         return AppSettings(
             masterEnabled = prefs.getBoolean("master_enabled", defaults.masterEnabled),
-            apiKey = prefs.getString("api_key", defaults.apiKey) ?: "",
+            apiKey = resolvedKey,
+            apiKeyEncrypted = isEncrypted,
             replyModel = prefs.getString("reply_model", defaults.replyModel) ?: defaults.replyModel,
             summaryModel = prefs.getString("summary_model", defaults.summaryModel) ?: defaults.summaryModel,
             userDisplayName = prefs.getString("user_display_name", defaults.userDisplayName) ?: defaults.userDisplayName,
@@ -53,9 +62,9 @@ class SettingsManager(context: Context) {
     }
 
     fun save(settings: AppSettings) {
-        prefs.edit()
+        val cleanKey = settings.apiKey.trim()
+        val editor = prefs.edit()
             .putBoolean("master_enabled", settings.masterEnabled)
-            .putString("api_key", settings.apiKey.trim())
             .putString("reply_model", settings.replyModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("summary_model", settings.summaryModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("user_display_name", settings.userDisplayName.trim())
@@ -72,10 +81,45 @@ class SettingsManager(context: Context) {
             .putString("emergency_holding_reply", settings.emergencyHoldingReply)
             .putBoolean("send_holding_reply", settings.sendHoldingReplyOnCritical)
             .putInt("daily_summary_hour", settings.dailySummaryHour.coerceIn(0, 23))
-            .apply()
+
+        if (cleanKey.isEmpty()) {
+            editor.remove("api_key_enc").remove("api_key")
+        } else {
+            val encrypted = SecureKeyStore.encrypt(cleanKey)
+            if (encrypted != null) {
+                editor.putString("api_key_enc", encrypted).remove("api_key")
+            } else {
+                DiagnosticLogger.warn("KEYSTORE", "Chiffrement indisponible sur cet appareil ; fallback stockage privé.", appContext)
+                editor.putString("api_key", cleanKey).remove("api_key_enc")
+            }
+        }
+        editor.apply()
     }
 
     fun setMasterEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("master_enabled", enabled).apply()
+        DiagnosticLogger.info("SERVICE", if (enabled) "Répondeur IA activé." else "Répondeur IA mis en pause.", appContext)
+    }
+
+    private fun loadAndMigrateApiKey(): Pair<String, Boolean> {
+        val encValue = prefs.getString("api_key_enc", null)
+        if (!encValue.isNullOrBlank()) {
+            val decrypted = SecureKeyStore.decrypt(encValue)
+            if (decrypted != null) return decrypted to true
+            DiagnosticLogger.error("KEYSTORE", "Impossible de déchiffrer la clé API stockée.", appContext)
+            return "" to false
+        }
+
+        val legacyPlain = prefs.getString("api_key", "") ?: ""
+        if (legacyPlain.isNotBlank()) {
+            val encrypted = SecureKeyStore.encrypt(legacyPlain)
+            if (encrypted != null) {
+                prefs.edit().putString("api_key_enc", encrypted).remove("api_key").apply()
+                DiagnosticLogger.info("KEYSTORE", "Migration automatique réussie : clé API chiffrée (AES-256-GCM).", appContext)
+                return legacyPlain to true
+            }
+            return legacyPlain to false
+        }
+        return "" to false
     }
 }

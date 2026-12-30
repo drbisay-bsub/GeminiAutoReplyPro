@@ -178,6 +178,40 @@ object EmergencyNotifier {
         manager.notify(20000 + draftId.toInt(), notification)
     }
 
+    fun showCopilotSendFailedNotification(
+        context: Context,
+        draftId: Long,
+        contactName: String,
+        suggestedReply: String
+    ) {
+        ensureChannels(context)
+        val openIntent = PendingIntent.getActivity(
+            context,
+            draftId.toInt() + 3000,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_COPILOT)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("⚠️ Envoi impossible — $contactName")
+            .setContentText("Notification WhatsApp expirée : ouvrez l'app pour copier/envoyer.")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(
+                        "La notification WhatsApp a expiré ou le service a été redémarré.\n" +
+                            "Ouvrez l'application pour copier la réponse et l'envoyer manuellement :\n\n$suggestedReply"
+                    )
+            )
+            .setAutoCancel(true)
+            .setContentIntent(openIntent)
+            .build()
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(20000 + draftId.toInt(), notification)
+    }
+
     fun showSummaryReadyNotification(context: Context, title: String, preview: String) {
         ensureChannels(context)
         val openIntent = PendingIntent.getActivity(
@@ -221,8 +255,8 @@ class DraftActionReceiver : BroadcastReceiver() {
         if (contactName.isBlank() || replyText.isBlank()) return
 
         val sent = ReplyActionCache.sendViaHandle(context, contactName, replyText)
-        val db = AppDatabase.getInstance(context)
         if (sent) {
+            val db = AppDatabase.getInstance(context)
             db.deletePendingDraft(draftId)
             db.insertMessage(
                 ChatMessage(
@@ -236,6 +270,14 @@ class DraftActionReceiver : BroadcastReceiver() {
             )
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.cancel(20000 + draftId.toInt())
+        } else {
+            // Conserver le brouillon en base et prévenir clairement l'utilisateur.
+            EmergencyNotifier.showCopilotSendFailedNotification(
+                context = context,
+                draftId = draftId,
+                contactName = contactName,
+                suggestedReply = replyText
+            )
         }
     }
 }

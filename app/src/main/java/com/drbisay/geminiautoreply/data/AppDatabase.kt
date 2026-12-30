@@ -35,6 +35,10 @@ class AppDatabase private constructor(context: Context) :
                 .replace(Regex("""[\s\-().]+"""), "")
                 .trim()
         }
+
+        fun normalizePhoneDigits(raw: String): String {
+            return raw.replace(Regex("""\D"""), "")
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -229,14 +233,58 @@ class AppDatabase private constructor(context: Context) :
     fun findContactByNameOrPhone(name: String, phone: String = ""): ContactItem? {
         val normName = normalizeKey(name)
         val normPhone = normalizeKey(phone)
-        val all = getAllContacts()
-        return all.firstOrNull { item ->
-            val itemName = normalizeKey(item.name)
-            val itemPhone = normalizeKey(item.phone)
-            (normName.isNotEmpty() && (itemName == normName || (itemPhone.isNotEmpty() && normName.endsWith(itemPhone.takeLast(8))))) ||
-                (normPhone.isNotEmpty() && itemPhone.isNotEmpty() &&
-                    (itemPhone == normPhone || itemPhone.endsWith(normPhone.takeLast(8)) || normPhone.endsWith(itemPhone.takeLast(8))))
+        val db = readableDatabase
+
+        // 1. Fast indexed lookup on normalized_key
+        val candidateKeys = listOf(normPhone, normName).filter { it.isNotEmpty() }.distinct()
+        for (key in candidateKeys) {
+            db.rawQuery(
+                "SELECT id, name, phone, category, custom_note, auto_reply_enabled FROM contacts WHERE normalized_key = ? LIMIT 1",
+                arrayOf(key)
+            ).use { c ->
+                if (c.moveToFirst()) return readContactCursor(c)
+            }
         }
+
+        // 2. Indexed/exact case-insensitive lookup on name (covers contacts saved with a phone number as key)
+        if (name.isNotBlank()) {
+            db.rawQuery(
+                "SELECT id, name, phone, category, custom_note, auto_reply_enabled FROM contacts WHERE lower(trim(name)) = lower(trim(?)) LIMIT 1",
+                arrayOf(name)
+            ).use { c ->
+                if (c.moveToFirst()) return readContactCursor(c)
+            }
+        }
+
+        // 3. Safe suffix match ONLY when query contains >= 8 actual phone digits
+        val queryDigits = normalizePhoneDigits(phone.ifBlank { name })
+        if (queryDigits.length >= 8) {
+            val suffix = queryDigits.takeLast(8)
+            db.rawQuery(
+                "SELECT id, name, phone, category, custom_note, auto_reply_enabled FROM contacts WHERE phone != '' AND normalized_key LIKE ?",
+                arrayOf("%$suffix")
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val item = readContactCursor(c)
+                    val itemDigits = normalizePhoneDigits(item.phone)
+                    if (itemDigits.length >= 8 && itemDigits.endsWith(suffix)) {
+                        return item
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun readContactCursor(c: android.database.Cursor): ContactItem {
+        return ContactItem(
+            id = c.getLong(0),
+            name = c.getString(1),
+            phone = c.getString(2),
+            category = ContactCategory.fromName(c.getString(3)),
+            customNote = c.getString(4),
+            autoReplyEnabled = c.getInt(5) == 1
+        )
     }
 
     // --- CATEGORY RULES ---
@@ -571,9 +619,9 @@ class AppDatabase private constructor(context: Context) :
                         id = c.getLong(0),
                         title = c.getString(1),
                         content = c.getString(2),
-                        messageCount = c.getInt(3),
-                        urgencyCount = c.getInt(4),
-                        createdAt = c.getLong(5)
+                        message_count = c.getInt(3),
+                        urgency_count = c.getInt(4),
+                        created_at = c.getLong(5)
                     )
                 )
             }
@@ -605,12 +653,12 @@ class AppDatabase private constructor(context: Context) :
                 list.add(
                     DetectedAppointment(
                         id = c.getLong(0),
-                        contactName = c.getString(1),
+                        contact_name = c.getString(1),
                         title = c.getString(2),
-                        dateIso = c.getString(3),
+                        date_iso = c.getString(3),
                         location = c.getString(4),
                         notes = c.getString(5),
-                        createdAt = c.getLong(6)
+                        created_at = c.getLong(6)
                     )
                 )
             }

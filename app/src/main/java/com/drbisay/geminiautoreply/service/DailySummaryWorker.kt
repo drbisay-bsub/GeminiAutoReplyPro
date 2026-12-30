@@ -12,6 +12,7 @@ import com.drbisay.geminiautoreply.data.SettingsManager
 import com.drbisay.geminiautoreply.model.DailySummary
 import com.drbisay.geminiautoreply.model.UrgencyLevel
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -56,15 +57,36 @@ class DailySummaryWorker(
     companion object {
         private const val WORK_NAME = "gemini_daily_conversation_summary"
 
-        fun schedule(context: Context) {
+        fun schedule(context: Context, forceUpdate: Boolean = false) {
+            val targetHour = SettingsManager(context).load().dailySummaryHour.coerceIn(0, 23)
+            val delayMillis = computeDelayUntilNextHour(targetHour)
             val request = PeriodicWorkRequestBuilder<DailySummaryWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(6, TimeUnit.HOURS)
+                .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
                 .build()
+            val policy = if (forceUpdate) {
+                ExistingPeriodicWorkPolicy.UPDATE
+            } else {
+                ExistingPeriodicWorkPolicy.KEEP
+            }
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                policy,
                 request
             )
+        }
+
+        private fun computeDelayUntilNextHour(targetHour: Int): Long {
+            val now = Calendar.getInstance()
+            val next = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, targetHour)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (!after(now)) {
+                    add(Calendar.DAY_OF_MONTH, 1)
+                }
+            }
+            return (next.timeInMillis - now.timeInMillis).coerceAtLeast(60_000L)
         }
     }
 }

@@ -118,11 +118,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveSettings(newSettings: AppSettings) {
+        val previousHour = _uiState.value.settings.dailySummaryHour
         settingsManager.save(newSettings)
+        if (newSettings.dailySummaryHour != previousHour) {
+            DailySummaryWorker.schedule(getApplication(), forceUpdate = true)
+        }
         _uiState.update {
             it.copy(
                 settings = newSettings,
-                statusMessage = "Paramètres enregistrés."
+                statusMessage = if (newSettings.dailySummaryHour != previousHour) {
+                    "Paramètres enregistrés (synthèse replanifiée à ${newSettings.dailySummaryHour}h00)."
+                } else {
+                    "Paramètres enregistrés."
+                }
             )
         }
     }

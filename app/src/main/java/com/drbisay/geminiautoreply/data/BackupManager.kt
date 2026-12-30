@@ -23,7 +23,7 @@ object BackupManager {
 
             val root = JSONObject().apply {
                 put("app", "GeminiAutoReplyPro")
-                put("version", 2)
+                put("version", 3)
                 put("exportedAt", System.currentTimeMillis())
 
                 put("settings", JSONObject().apply {
@@ -42,6 +42,7 @@ object BackupManager {
                     put("emergencyKeywords", settings.emergencyKeywords)
                     put("emergencyHoldingReply", settings.emergencyHoldingReply)
                     put("sendHoldingReplyOnCritical", settings.sendHoldingReplyOnCritical)
+                    put("dailySummaryHour", settings.dailySummaryHour)
                 })
 
                 val contactsArr = JSONArray()
@@ -79,7 +80,7 @@ object BackupManager {
                 put("styleProfiles", profilesArr)
 
                 val samplesArr = JSONArray()
-                db.getStyleSamples(ContactCategory.ALL, limit = 400).forEach { s ->
+                db.getStyleSamples(ContactCategory.ALL, limit = 1000).forEach { s ->
                     samplesArr.put(JSONObject().apply {
                         put("category", s.category.name)
                         put("incomingContext", s.incomingContext)
@@ -105,7 +106,7 @@ object BackupManager {
                 out.flush()
             } ?: throw IllegalStateException("Impossible d'écrire dans le fichier sélectionné.")
 
-            Result.success("Sauvegarde exportée (contacts, règles, style IA et documents).")
+            Result.success("Sauvegarde exportée (contacts, règles, style IA, documents et heure de synthèse).")
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -139,7 +140,8 @@ object BackupManager {
                         supportWhatsAppBusiness = s.optBoolean("supportWhatsAppBusiness", currentSettings.supportWhatsAppBusiness),
                         emergencyKeywords = s.optString("emergencyKeywords", currentSettings.emergencyKeywords),
                         emergencyHoldingReply = s.optString("emergencyHoldingReply", currentSettings.emergencyHoldingReply),
-                        sendHoldingReplyOnCritical = s.optBoolean("sendHoldingReplyOnCritical", currentSettings.sendHoldingReplyOnCritical)
+                        sendHoldingReplyOnCritical = s.optBoolean("sendHoldingReplyOnCritical", currentSettings.sendHoldingReplyOnCritical),
+                        dailySummaryHour = s.optInt("dailySummaryHour", currentSettings.dailySummaryHour)
                     )
                 )
             }
@@ -190,38 +192,80 @@ object BackupManager {
                 }
             }
 
-            val samples = mutableListOf<StyleSample>()
+            // Deduplicate styleSamples before insert
+            val existingSampleKeys = db.getStyleSamples(ContactCategory.ALL, limit = 2000)
+                .map { sampleKey(it.category, it.incomingContext, it.userReply) }
+                .toMutableSet()
+
+            val newSamples = mutableListOf<StyleSample>()
+            var skippedSamples = 0
             root.optJSONArray("styleSamples")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    samples.add(
-                        StyleSample(
-                            category = ContactCategory.fromName(o.optString("category")),
-                            incomingContext = o.optString("incomingContext"),
-                            userReply = o.optString("userReply"),
-                            sourceFile = o.optString("sourceFile")
+                    val cat = ContactCategory.fromName(o.optString("category"))
+                    val incoming = o.optString("incomingContext")
+                    val reply = o.optString("userReply")
+                    val key = sampleKey(cat, incoming, reply)
+                    if (existingSampleKeys.add(key)) {
+                        newSamples.add(
+                            StyleSample(
+                                category = cat,
+                                incomingContext = incoming,
+                                userReply = reply,
+                                sourceFile = o.optString("sourceFile")
+                            )
                         )
-                    )
+                    } else {
+                        skippedSamples++
+                    }
                 }
             }
-            if (samples.isNotEmpty()) db.insertStyleSamples(samples)
+            if (newSamples.isNotEmpty()) db.insertStyleSamples(newSamples)
 
+            // Deduplicate knowledgeDocs before insert
+            val existingDocKeys = db.getKnowledgeDocs(ContactCategory.ALL)
+                .map { docKey(it.categoryScope, it.title, it.content) }
+                .toMutableSet()
+
+            var insertedDocs = 0
+            var skippedDocs = 0
             root.optJSONArray("knowledgeDocs")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    db.insertKnowledgeDoc(
-                        KnowledgeDoc(
-                            title = o.optString("title"),
-                            content = o.optString("content"),
-                            categoryScope = ContactCategory.fromName(o.optString("categoryScope"))
+                    val scope = ContactCategory.fromName(o.optString("categoryScope"))
+                    val title = o.optString("title")
+                    val content = o.optString("content")
+                    val key = docKey(scope, title, content)
+                    if (existingDocKeys.add(key)) {
+                        db.insertKnowledgeDoc(
+                            KnowledgeDoc(
+                                title = title,
+                                content = content,
+                                categoryScope = scope
+                            )
                         )
-                    )
+                        insertedDocs++
+                    } else {
+                        skippedDocs++
+                    }
                 }
             }
 
-            Result.success("Sauvegarde restaurée : $contactCount contacts, ${samples.size} exemples de style.")
+            Result.success(
+                "Sauvegarde restaurée : $contactCount contacts, " +
+                    "${newSamples.size} exemples ajoutés ($skippedSamples doublons ignorés), " +
+                    "$insertedDocs docs ajoutés ($skippedDocs doublons ignorés)."
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun sampleKey(category: ContactCategory, incoming: String, reply: String): String {
+        return "${category.name}|${incoming.trim().lowercase()}|${reply.trim().lowercase()}"
+    }
+
+    private fun docKey(scope: ContactCategory, title: String, content: String): String {
+        return "${scope.name}|${title.trim().lowercase()}|${content.trim().take(200).lowercase()}"
     }
 }

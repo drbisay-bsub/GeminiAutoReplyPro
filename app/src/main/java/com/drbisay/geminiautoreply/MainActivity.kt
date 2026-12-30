@@ -239,7 +239,11 @@ fun GeminiAutoReplyApp(vm: MainViewModel = viewModel()) {
                     settings = state.settings,
                     onSaveSettings = { vm.saveSettings(it) },
                     onExportBackup = { exportBackupLauncher.launch("GeminiAutoReplyPro_backup.json") },
-                    onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) }
+                    onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                        diagnosticLogs = state.diagnosticLogs,
+                        onRefreshLogs = { vm.refreshDiagnosticLogs() },
+                        onClearLogs = { vm.clearDiagnosticLogs() },
+                        onGetLogsExportText = { vm.getDiagnosticExportText() }
                 )
             }
         }

@@ -67,4 +67,4 @@ object SecureKeyStore {
         keyGenerator.init(spec)
         return keyGenerator.generateKey()
     }
-}package com.drbisay.geminiautoreply.data
+}
